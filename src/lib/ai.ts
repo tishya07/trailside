@@ -36,16 +36,35 @@ async function callTool<T>(opts: {
   const res = await claude().messages.create({
     model: MODEL(),
     max_tokens: opts.maxTokens ?? 4000,
-    system: opts.system,
-    tools: [{ name: opts.toolName, description: opts.toolDescription, input_schema: opts.inputSchema as Anthropic.Tool.InputSchema }],
-    tool_choice: { type: "tool", name: opts.toolName },
+    system: opts.system + `\n\nTask: ${opts.toolDescription} Reply only with JSON that matches the required schema.`,
+    // Structured outputs: the API guarantees the reply is JSON matching this schema.
+    output_config: { format: { type: "json_schema", schema: strict(opts.inputSchema) } },
     messages: [{ role: "user", content }],
   });
-  const block = res.content.find((b) => b.type === "tool_use");
-  if (!block || block.type !== "tool_use") throw new Error("The AI did not return a result. Please try again.");
-  const parsed = opts.parse.safeParse(block.input);
+  if (res.stop_reason === "refusal") throw new Error("The AI declined this request. Try rewording it.");
+  const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error("The AI did not return a result. Please try again.");
+  }
+  const parsed = opts.parse.safeParse(json);
   if (!parsed.success) throw new Error("The AI returned an unexpected format. Please try again.");
   return parsed.data;
+}
+
+/** Structured outputs need every object to list its required keys and forbid extra ones. */
+function strict(schema: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...schema };
+  if (out.type === "object") {
+    out.additionalProperties = false;
+    const props = (out.properties ?? {}) as Record<string, Record<string, unknown>>;
+    out.properties = Object.fromEntries(Object.entries(props).map(([k, v]) => [k, strict(v)]));
+    out.required = Object.keys(props);
+  }
+  if (out.type === "array" && out.items) out.items = strict(out.items as Record<string, unknown>);
+  return out;
 }
 
 const DATA_NOTE =
