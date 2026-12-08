@@ -69,3 +69,10 @@ alter table student_sessions enable row level security;
 alter table journal_entries enable row level security;
 alter table analyses enable row level security;
 alter table feedback enable row level security;
+
+-- The server key must be allowed to use these tables (some new Supabase
+-- projects don't grant this automatically).
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
